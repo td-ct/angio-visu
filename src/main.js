@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { buildWorld, ISO, SID, TABLE_BASE } from './world.js';
-import { DoseSim, DoseField, computeBeamGeometry, colormap, SKIN_SCALE_GY, cellDoseRate, MAT, PLANE_SIZE } from './dose.js';
+import { DoseSim, DoseField, computeBeamGeometry, colormap, SKIN_SCALE_GY, cellDoseRate, MAT, PLANE_SIZE, WALL_PB_M, GLASS_PB_M } from './dose.js';
 import { state, initUI, doseParams, updateReadouts, Chart, drawSkinMap } from './ui.js';
 import { openPlaneSnapshot } from './snapshot.js';
 
@@ -41,7 +41,7 @@ let isoVec = ISO.clone();
 let field = new DoseField(isoVec);
 world.setIso(isoVec);
 
-function materialShapes() {
+function materialShapes(cell = field ? field.cell : 0.08) {
   const o = world.tableOff;
   const ty = world.tableY;
   const shapes = [];
@@ -66,16 +66,66 @@ function materialShapes() {
   shapes.push({ kind: 'box', c: { x: -1.05, y: 0.5, z: -0.35 }, hx: 0.12, hy: 0.5, hz: 0.12, m: MAT.METAL });
   shapes.push({ kind: 'box', c: { x: -0.775, y: 1.0, z: -0.35 }, hx: 0.275, hy: 0.07, hz: 0.07, m: MAT.METAL });
   shapes.push({ kind: 'box', c: { x: 0, y: ty - 0.47, z: 0 }, hx: 0.15, hy: Math.max(0.05, ty / 2), hz: 0.225, m: MAT.METAL });
+  for (const s of shieldDoseShapes(cell)) shapes.push(s);
   return shapes;
+}
+
+// ---- Mobiler Strahlenschutz: Wand (0,5 mm Pb) + Bleiglas (1,0 mm Pb-Äq) + Glasflügel ----
+const SHIELD_W = 1.20;
+const SHIELD_H1 = TABLE_BASE;
+const SHIELD_H2 = 1.80;
+
+function shieldBoxes() {
+  const sx = state.shieldX / 100;
+  const sz = state.shieldZ / 100;
+  const yaw = Math.atan2(isoVec.x - sx, isoVec.z - sz) + THREE.MathUtils.degToRad(state.shieldRot);
+  return { sx, sz, yaw };
+}
+
+function shieldDoseBoxes() {
+  const { sx, sz, yaw } = shieldBoxes();
+  const boxes = [
+    { x: sx, y: SHIELD_H1 / 2, z: sz, hx: SHIELD_W / 2, hy: SHIELD_H1 / 2, hz: 0.015, yaw, pb: WALL_PB_M },
+    { x: sx, y: (SHIELD_H1 + SHIELD_H2) / 2, z: sz, hx: SHIELD_W / 2, hy: (SHIELD_H2 - SHIELD_H1) / 2, hz: 0.0075, yaw, pb: GLASS_PB_M }
+  ];
+  const w = world.getShieldWing();
+  if (w && w.valid) {
+    const dx = w.endX - w.rootX, dz = w.endZ - w.rootZ;
+    const top = SHIELD_H2, btm = Math.min(w.bottomMin, top - 0.01);
+    boxes.push({
+      x: (w.rootX + w.endX) / 2, y: (top + btm) / 2, z: (w.rootZ + w.endZ) / 2,
+      hx: w.len / 2, hy: (top - btm) / 2, hz: 0.0075,
+      yaw: Math.atan2(-dz, dx), pb: GLASS_PB_M
+    });
+  }
+  return boxes;
+}
+
+// Streu-Raster-Voxel sind 4-8 cm groß: Panels für das Materialraster minimal aufblähen,
+// damit sie stabil erfasst werden (Bleigleichwert bleibt über pb realistisch).
+function shieldDoseShapes(cell) {
+  const list = [];
+  for (const b of shieldDoseBoxes()) {
+    list.push({
+      kind: 'obb',
+      c: { x: b.x, y: b.y, z: b.z },
+      hx: b.hx, hy: b.hy, hz: Math.max(b.hz, cell * 0.5),
+      yaw: b.yaw,
+      m: MAT.LEAD
+    });
+  }
+  return list;
 }
 
 let lastGeomKey = '';
 function refreshMaterialsIfDirty() {
-  const key = [smooth.rao, smooth.cran, smooth.table, world.tableOff.x, world.tableOff.z].map(v => v.toFixed(3)).concat(state.mode).join('|');
+  const sk = shieldBoxes();
+  const key = [smooth.rao, smooth.cran, smooth.table, world.tableOff.x, world.tableOff.z].map(v => v.toFixed(3))
+    .concat(state.mode, sk.sx.toFixed(3), sk.sz.toFixed(3), state.shieldRot).join('|');
   if (key !== lastGeomKey) {
     lastGeomKey = key;
     field.center.copy(isoVec);
-    field.fillMaterials(materialShapes());
+    field.fillMaterials(materialShapes(field.cell));
   }
 }
 
@@ -84,22 +134,31 @@ function rebuildField() {
   field = new DoseField(isoVec, n);
   field.fillMaterials(materialShapes());
   world.rebuildCloud(n);
-  world.updateCloud(field, fieldOpts(1000), null);
+  world.updateCloud(field, fieldOpts(0), null);
 }
 let lastMode = state.mode;
 
-function fieldOpts(planeMaxUnit) {
+function fieldOpts(planeMaxData) {
   const isRate = state.fieldQuantity === 'rate';
-  const unitFactor = isRate ? 3600 : 1000;
+  // interne Basis: Dosis in µSv (mGy*1000), Dosisleistung in µSv/h (mGy/s*3.6e6)
+  const base = isRate ? planeMaxData * 3.6e6 : planeMaxData * 1000;
+  const div = base >= 1e6 ? 1e6 : base >= 1000 ? 1000 : 1;
+  const unit = isRate ? (div === 1e6 ? 'Sv/h' : div === 1000 ? 'mSv/h' : 'µSv/h')
+    : (div === 1e6 ? 'Sv' : div === 1000 ? 'mSv' : 'µSv');
+  const unitFactor = (isRate ? 3.6e6 : 1000) / div;
   const scaleMin = state.scaleMin;
-  const scaleMax = state.scaleLock ? state.scaleMax : Math.max(planeMaxUnit, scaleMin + 1e-6);
+  // Skala passt sich immer der Dosisleistung/Dosis AUF der Ebene an (ohne Lock)
+  const scaleMax = state.scaleLock ? state.scaleMax : Math.max(planeMaxData * unitFactor, scaleMin + 1);
+  const su = document.getElementById('scaleUnit');
+  if (su && su.textContent !== unit) su.textContent = unit;
   return {
     unitFactor,
     scaleMin,
     scaleMax,
     cmap: state.cmap,
     log: state.logScale,
-    unit: isRate ? 'mSv/h' : 'µSv'
+    unit,
+    isRate
   };
 }
 
@@ -113,8 +172,8 @@ function applyMode() {
   field.reset();
   chart.reset();
   refreshSkinColors();
-  world.updateCloud(field, fieldOpts(1000), null);
-  world.drawPlane(new Float32Array(world.PLANE_M * world.PLANE_M), world.PLANE_M, fieldOpts(1000));
+  world.updateCloud(field, fieldOpts(0), null);
+  world.drawPlane(new Float32Array(world.PLANE_M * world.PLANE_M), world.PLANE_M, fieldOpts(0));
   drawSkinMap(skinCanvas, world.skinPos, world.skinNor, sim.skinDoses, world.nPts);
 }
 
@@ -221,7 +280,12 @@ function frame() {
   world.getSourceWorld(srcV);
   world.getBeamDirWorld(dirV);
   const ell = ellipsoidsAt(tableY);
-  const geom = computeBeamGeometry(srcV, dirV, isoVec, SID, ell, state.coll);
+  // Schutzschild-Pose: Normale zeigt auf den Strahlmittelpunkt (Isozentrum)
+  const { sx, sz, yaw } = shieldBoxes();
+  world.setShield(sx, sz, yaw);
+  world.updateShieldWing(world.tableOff, tableY, world.tableOff.x, world.tableOff.z - 0.02);
+  const shields = shieldDoseBoxes();
+  const geom = computeBeamGeometry(srcV, dirV, isoVec, SID, ell, state.coll, shields);
   lastGeom = geom;
   lastParams = doseParams();
   lastEll = ell;
@@ -289,16 +353,18 @@ function frame() {
     const params = doseParams();
     const lookup = (x, y, z) => field.scatterRateAt(x, y, z);
     const sampOpts = isRate
-      ? { rate: true, params, geom, ell: lastEll, scatterLookup: lookup }
+      ? { rate: true, params, geom, ell: lastEll, scatterLookup: lookup, on: running }
       : {};
     const s = field.samplePlane(B.center[0], B.center[1], B.center[2], B.u, B.v, world.PLANE_M, PLANE_SIZE / 2, sampOpts);
-    const fo = fieldOpts(s.max * (isRate ? 3600 : 1000));
+    const fo = fieldOpts(s.max);
     if (state.fieldMode !== 'cloud') {
       world.drawPlane(s.data, world.PLANE_M, fo);
     }
     if (state.fieldMode !== 'plane') {
       const rateFn = isRate
-        ? (x, y, z) => cellDoseRate(params, geom, lastEll, x, y, z) + field.scatterRateAt(x, y, z)
+        ? (x, y, z) => running
+          ? cellDoseRate(params, geom, lastEll, x, y, z) + field.scatterRateAt(x, y, z)
+          : 0
         : null;
       world.updateCloud(field, fo, rateFn);
     }
@@ -341,8 +407,8 @@ initUI({
     if (!lastGeom) return;
     const isRate = state.fieldQuantity === 'rate';
     const B0 = world.planeBasis();
-    const s = field.samplePlane(B0.center[0], B0.center[1], B0.center[2], B0.u, B0.v, 64, PLANE_SIZE / 2, isRate ? { rate: true, params: lastParams, geom: lastGeom, ell: lastEll, scatterLookup: (x, y, z) => field.scatterRateAt(x, y, z) } : {});
-    const fo = fieldOpts(s.max * (isRate ? 3600 : 1000));
+    const s = field.samplePlane(B0.center[0], B0.center[1], B0.center[2], B0.u, B0.v, 64, PLANE_SIZE / 2, isRate ? { rate: true, params: lastParams, geom: lastGeom, ell: lastEll, scatterLookup: (x, y, z) => field.scatterRateAt(x, y, z), on: state.fluoro || state.cine } : {});
+    const fo = fieldOpts(s.max);
     const labeledEll = lastEll.map((e, i) => ({ ...e, name: ELL_NAMES[i] || 'Weichteil (Wasser)' }));
     openPlaneSnapshot({
       field,
@@ -375,8 +441,8 @@ initUI({
     field.reset();
     chart.reset();
     refreshSkinColors();
-    world.updateCloud(field, fieldOpts(1000), null);
-    world.drawPlane(new Float32Array(world.PLANE_M * world.PLANE_M), world.PLANE_M, fieldOpts(1000));
+    world.updateCloud(field, fieldOpts(0), null);
+    world.drawPlane(new Float32Array(world.PLANE_M * world.PLANE_M), world.PLANE_M, fieldOpts(0));
     drawSkinMap(skinCanvas, world.skinPos, world.skinNor, sim.skinDoses, world.nPts);
   }
 });
@@ -410,7 +476,7 @@ window.addEventListener('pointermove', e => {
   const hit = new THREE.Vector3();
   if (raycaster.ray.intersectPlane(plane, hit)) {
     const d = hit.sub(ISO).dot(n);
-    const off = n.clone().multiplyScalar(THREE.MathUtils.clamp(d, -0.6, 0.6));
+    const off = n.clone().multiplyScalar(THREE.MathUtils.clamp(d, -1.2, 1.2));
     state.planeOffX = Math.round(off.x * 100);
     state.planeOffY = Math.round(off.y * 100);
     state.planeOffZ = Math.round(off.z * 100);
@@ -471,7 +537,7 @@ world.setTableOffset(0, 0);
   lastPoseKey = p0.off.toArray().map(v => v.toFixed(3)).join(',') + '|' + p0.quat.toArray().map(v => v.toFixed(4)).join(',');
 }
 refreshSkinColors();
-world.drawPlane(new Float32Array(world.PLANE_M * world.PLANE_M), world.PLANE_M, fieldOpts(1000));
-world.updateCloud(field, fieldOpts(1000), null);
+world.drawPlane(new Float32Array(world.PLANE_M * world.PLANE_M), world.PLANE_M, fieldOpts(0));
+world.updateCloud(field, fieldOpts(0), null);
 drawSkinMap(skinCanvas, world.skinPos, world.skinNor, sim.skinDoses, world.nPts);
 frame();

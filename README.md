@@ -57,14 +57,34 @@ Kontrast in der LAD, Hochdosis-Cine 5 min → Ka,r ≈ 2,0 Gy, Peak Skin ≈ 1,2
   - **Dosiswolke** als **diffuses, additiv geblendetes Volumen** (keine harten Kugeln) im ganzen
     Raum (Voxelraster 4 m, Streu-Reichweite ~2,2 m); Opazität nimmt mit der Dosis zu
   - **Ebene: konstante Opazität** (deckend weiß bzw. Farbe), keine Transparenzabstufung
-  - **Umschaltknöpfe Dosis (µSv) / Dosisleistung (mSv/h)**
+  - **Umschaltknöpfe Dosis / Dosisleistung** mit **adaptiver Einheit** (µSv/mSv/Sv bzw.
+    µSv/h/mSv/h/Sv/h): Skala und Einheit am Scalebar passen sich immer dem Maximalwert
+    **auf der aktuellen Ebene** an — ohne Primärstrahl wird die Dosisleistung entsprechend
+    klein angezeigt und die akkumulierte Dosis wächst langsam
+  - **Dosisleistung ist immer momentan**: Strahl aus → Ebene/Wolke/Snapshot zeigen 0
+  - **Farbskala mit weißer Nullzone**: die ersten ~10 % der Skala sind Weiß (Abstand),
+    Übergang Weiß→Grün über ~15 % der Gesamtlänge, danach die gewählte Colormap —
+    findest sich konsistent auf Ebene, Farbbalken auf der Ebene und Snapshot
   - **Farbskala direkt auf der Ebene** eingezeichnet (Balken unten auf der Ebene mit Min/Max + Einheit)
   - Ebene mit **dünnem festen Metergrid** (10-cm-Linien, 50-cm-Hauptlinien) und **1-m-Scalebar rechts
     unten am unteren Bildrand, mittig zwischen zwei Gridlinien, mit Pfeilspitzen**
   - **umschaltbare Farbskala** (Ebene + Wolke): Grün→Gelb→Rot→Violett→Schwarz, Gelb→Orange→Rot→Violett,
     Inferno, Blau→Rot
   - Skala: **Default 0 bis Max auf der Ebene** (auto, je Einheit µSv bzw. mSv/h); rechts im Menü:
-    **🔒 Scale-Lock** + **Min**- und **Max**-Eingabefelder (Default 0 / 1000) + **lin/log10-Umschalter**
+    **🔒 Scale-Lock** + **Min**- und **Max**-Eingabefelder (Default 0 / 1000, in aktueller Einheit)
+    + **lin/log10-Umschalter**
+- **Mobiler Strahlenschutz (Bleiwand + Bleiglas)** neben dem Tisch:
+  - untere **Bleiwand 0,5 mm Pb** vom Fußboden bis mittlere Tischhöhe (0,80 m), **Breite 1,20 m**,
+    darüber **Bleiglas 1,0 mm Pb-Äq bis 1,80 m** (leicht gelblich eingefärbt, durchscheinend)
+  - per Slider **quer (x) und längs (z) verschiebbar** und **um die vertikale Achse drehbar**;
+    Standard: 10 cm Abstand zum Tisch, Richtungsnormale zeigt ( automatisch, außer bei manueller
+    Drehung) auf den Strahlmittelpunkt (Isozentrum)
+  - **dynamischer Glasflügel**: zur Kopfseite hin ragt das Bleiglas bis etwa zur Patientenmitte;
+    die Unterkante endet dynamisch **5 cm über Patientenkörper oder Tisch** (je nach Position)
+  - **realistische Bleigleichwerte im Dosismodell**: Primärstrahl und Streustrahlung werden über
+    µ_Pb(E) mit dem Pb-Äquivalent (Wand 0,5 mm / Glas 1,0 mm) geschwächt — der Schirm wirft einen
+    echten Schatten in Schnittebene, Dosiswolke und Hautdosis; im Streu-Voxelraster als Blei-Material
+    (µ×260) erfasst (voxelaufgelöst, Panels ggf. minimal auf das 4–8-cm-Raster gedehnt)
   - Abstandsabhängigkeit (Unter-Tisch-Röhre, 81 kVp, 20 mA, 15 fps, 30-cm-Feld, lateral):
     **~5 mSv/h @ 1 m, ~0,4–0,6 mSv/h @ 2 m** (≈ 1/d²) — passt zu Literatur:
     „nahe am Patienten einige mSv/h, auch bei einigen Metern noch einige Hundert µSv/h“
@@ -75,7 +95,7 @@ Kontrast in der LAD, Hochdosis-Cine 5 min → Ka,r ≈ 2,0 Gy, Peak Skin ≈ 1,2
     mehr auf der Röhrenseite; steigt mit kVp (110 kVp etwa Faktor ~2,5 gegenüber 81 kVp)
   - umschaltbar zwischen **akkumulierter Dosis** und **Dosisrate (µSv/h)**
   - die Ebene („Leinwand“) wird frei im **CT-Koordinatensystem** gesteuert: **3 Slider verschieben**
-    sie axial/sagittal/frontal (X/Y/Z, ±60 cm), **3 Slider kippen** sie um die X/Y/Z-Achsen (±60°),
+    sie axial/sagittal/frontal (**X/Y ±120 cm, Z ±60 cm**), **3 Slider kippen** sie um die X/Y/Z-Achsen (±60°),
     **3 Knöpfe** rotieren sie in eine Ebenenachse: **C-Bogen-Ebene** (Normalenvektor = C-Bogen-Normale),
     **liegend entlang der Tischlängsachse** (horizontal) und **stehend entlang der Tischlängsachse**
     (vertikal); zusätzlich per Klick + Maus-Ziehen entlang der Ebenennormalen verschiebbar

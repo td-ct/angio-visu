@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FIELD_SIZE, FIELD_N, PLANE_SIZE, colormapNamed, logMap } from './dose.js';
+import { FIELD_SIZE, FIELD_N, PLANE_SIZE, colormapNamed, logMap, planeColormap } from './dose.js';
 
 export const ISO = new THREE.Vector3(0, 1.0, -0.35);
 export const SID = 1.0;
@@ -434,6 +434,103 @@ export function buildWorld(scene) {
   buildCloudGeo(cn);
 
   let tableY = TABLE_BASE;
+
+  // ---- Mobiler Strahlenschutz (Bleiwand + Bleiglas + dynamischer Glasflügel) ----
+  const SHIELD_W = 1.20;       // Breite der Wand
+  const SHIELD_H1 = TABLE_BASE; // untere Bleiwand: Fußboden bis mittlere Tischhöhe
+  const SHIELD_H2 = 1.80;      // Bleiglas oben
+  const SHIELD_T1 = 0.03;      // Dicke untere Wand
+  const SHIELD_T2 = 0.015;     // Dicke Glas
+  const shieldGroup = new THREE.Group();
+  scene.add(shieldGroup);
+
+  const leadWallMat = new THREE.MeshStandardMaterial({ color: 0x36404f, roughness: 0.6, metalness: 0.45 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x5b6472, roughness: 0.45, metalness: 0.6 });
+  const leadGlassMat = new THREE.MeshPhysicalMaterial({
+    color: 0xe9e3b4, roughness: 0.06, metalness: 0, transparent: true,
+    opacity: 0.26, depthWrite: false, side: THREE.DoubleSide
+  });
+  const lowerWall = new THREE.Mesh(new THREE.BoxGeometry(SHIELD_W, SHIELD_H1, SHIELD_T1), leadWallMat);
+  lowerWall.position.y = SHIELD_H1 / 2;
+  shieldGroup.add(lowerWall);
+  const wallBase = new THREE.Mesh(new THREE.BoxGeometry(SHIELD_W + 0.04, 0.05, SHIELD_T1 + 0.08), frameMat);
+  wallBase.position.y = 0.025;
+  shieldGroup.add(wallBase);
+  const mainGlass = new THREE.Mesh(new THREE.BoxGeometry(SHIELD_W, SHIELD_H2 - SHIELD_H1, SHIELD_T2), leadGlassMat);
+  mainGlass.position.y = (SHIELD_H1 + SHIELD_H2) / 2;
+  mainGlass.renderOrder = 3;
+  shieldGroup.add(mainGlass);
+  const glassFrameTop = new THREE.Mesh(new THREE.BoxGeometry(SHIELD_W + 0.04, 0.028, SHIELD_T2 + 0.03), frameMat);
+  glassFrameTop.position.y = SHIELD_H2 + 0.014;
+  shieldGroup.add(glassFrameTop);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.032, SHIELD_H2, SHIELD_T2 + 0.028), frameMat);
+    post.position.set(sx * (SHIELD_W / 2 + 0.016), SHIELD_H2 / 2, 0);
+    shieldGroup.add(post);
+  }
+
+  const WING_SEG = 12;
+  const wingGeo = new THREE.BufferGeometry();
+  const wingPos = new Float32Array((WING_SEG + 1) * 2 * 3);
+  wingGeo.setAttribute('position', new THREE.BufferAttribute(wingPos, 3));
+  const wingIdx = [];
+  for (let i = 0; i < WING_SEG; i++) {
+    const a = i * 2, b = i * 2 + 1, c = i * 2 + 2, d = i * 2 + 3;
+    wingIdx.push(a, b, c, b, d, c);
+  }
+  wingGeo.setIndex(wingIdx);
+  const wingMesh = new THREE.Mesh(wingGeo, leadGlassMat);
+  wingMesh.renderOrder = 3;
+  wingMesh.frustumCulled = false;
+  wingMesh.visible = false;
+  scene.add(wingMesh);
+
+  const wingInfo = { rootX: 0, rootZ: 0, endX: 0, endZ: 0, len: 0, bottomMin: 0, bottomMax: 0, valid: false };
+  function surfaceTopAt(x, z, off, tY) {
+    let top = 0;
+    if (Math.abs(x - off.x) <= 0.28 + 0.03 && Math.abs(z - off.z) <= 1.075 + 0.03) top = Math.max(top, tY);
+    for (const [c, r] of [[new THREE.Vector3(off.x, tY + torsoC.y, torsoC.z + off.z), torsoR], [new THREE.Vector3(off.x + headC.x, tY + headC.y, headC.z + off.z), headR]]) {
+      const dx = (x - c.x) / r.x, dz = (z - c.z) / r.z;
+      const s = 1 - dx * dx - dz * dz;
+      if (s > 0) top = Math.max(top, c.y + r.y * Math.sqrt(s));
+    }
+    return top;
+  }
+  function setShieldWing(x, z, yaw, off, tY, targetX, targetZ) {
+    // Wurzel am Kopf-Ende der Wand (lokales +X), Richtung auf die Patientenmitte
+    const cyw = Math.cos(yaw), syw = Math.sin(yaw);
+    const rootX = x + cyw * SHIELD_W / 2;
+    const rootZ = z - syw * SHIELD_W / 2;
+    let dx = targetX - rootX, dz = targetZ - rootZ;
+    let len = Math.hypot(dx, dz);
+    if (len < 0.25) { wingMesh.visible = false; wingInfo.valid = false; return; }
+    if (len > 1.7) { dx *= 1.7 / len; dz *= 1.7 / len; len = 1.7; }
+    let bMin = Infinity, bMax = -Infinity;
+    for (let i = 0; i <= WING_SEG; i++) {
+      const fx = rootX + dx * (i / WING_SEG), fz = rootZ + dz * (i / WING_SEG);
+      const qa = surfaceTopAt(fx, fz, off, tY) + 0.05;
+      if (qa < bMin) bMin = qa;
+      if (qa > bMax) bMax = qa;
+    }
+    if (bMax > SHIELD_H2 - 0.05) bMax = SHIELD_H2 - 0.05;
+    if (bMin > bMax) bMin = bMax;
+    let p = 0;
+    for (let i = 0; i <= WING_SEG; i++) {
+      const fx = rootX + dx * (i / WING_SEG), fz = rootZ + dz * (i / WING_SEG);
+      const btm = Math.min(bMax, surfaceTopAt(fx, fz, off, tY) + 0.05);
+      const top = SHIELD_H2;
+      wingPos[p++] = fx; wingPos[p++] = top; wingPos[p++] = fz;
+      wingPos[p++] = fx; wingPos[p++] = btm; wingPos[p++] = fz;
+    }
+    wingGeo.attributes.position.needsUpdate = true;
+    wingGeo.computeVertexNormals();
+    wingMesh.visible = true;
+    Object.assign(wingInfo, {
+      rootX, rootZ, endX: rootX + dx, endZ: rootZ + dz, len,
+      bottomMin: bMin, bottomMax: bMax, valid: true
+    });
+  }
+
   const world = {
     ISO, SID, gantry, source, detector, screen, beamOuter, beamInner, beamGroup, beamLight,
     tableGroup, heart,
@@ -452,6 +549,19 @@ export function buildWorld(scene) {
     ],
     tableMesh: mattress,
     tableOff: { x: 0, z: 0 },
+    SHIELD_H1,
+    SHIELD_H2: SHIELD_H2,
+    shieldLowerWall: { w: SHIELD_W, h1: SHIELD_H1, t1: SHIELD_T1, t2: SHIELD_T2 },
+    setShield(x, z, yaw) {
+      shieldGroup.position.set(x, 0, z);
+      shieldGroup.rotation.y = yaw;
+      this.shieldPose = { x, z, yaw };
+    },
+    getShieldWing() { return wingInfo; },
+    updateShieldWing(off, tY, targetX, targetZ) {
+      const p = this.shieldPose || { x: 0, z: 0, yaw: 0 };
+      setShieldWing(p.x, p.z, p.yaw, off, tY, targetX, targetZ);
+    },
     setTableOffset(x, z) {
       this.tableOff.x = THREE.MathUtils.clamp(x, -0.3, 0.3);
       this.tableOff.z = THREE.MathUtils.clamp(z, -0.8, 0.8);
@@ -508,11 +618,9 @@ export function buildWorld(scene) {
           const val = data[b * m + a];
           const ox = ((m - 1 - b) * m + a) * 4;
           const u = val * o.unitFactor;
-          if (u <= o.scaleMin + 0.5) {
-            img.data[ox] = 245; img.data[ox + 1] = 248; img.data[ox + 2] = 252;
-          } else {
+          {
             const t = o.log ? logMap(u - o.scaleMin, range) : Math.max(0, Math.min(1, (u - o.scaleMin) / range));
-            colormapNamed(o.cmap, t, c);
+            planeColormap(o.cmap, t, c);
             img.data[ox] = c[0] * 255; img.data[ox + 1] = c[1] * 255; img.data[ox + 2] = c[2] * 255;
           }
           img.data[ox + 3] = 255;
@@ -538,9 +646,9 @@ export function buildWorld(scene) {
       planeCtx.fillRect(0, m - stripH, m, stripH);
       const bx = m * 0.05, bw = m * 0.9, by = m - stripH + Math.round(stripH * 0.12), bh = Math.round(stripH * 0.38);
       const grad = planeCtx.createLinearGradient(bx, 0, bx + bw, 0);
-      for (let i = 0; i <= 10; i++) {
-        colormapNamed(o.cmap, i / 10, c);
-        grad.addColorStop(i / 10, `rgb(${(c[0] * 255) | 0},${(c[1] * 255) | 0},${(c[2] * 255) | 0})`);
+      for (let i = 0; i <= 20; i++) {
+        planeColormap(o.cmap, i / 20, c);
+        grad.addColorStop(i / 20, `rgb(${(c[0] * 255) | 0},${(c[1] * 255) | 0},${(c[2] * 255) | 0})`);
       }
       planeCtx.fillStyle = grad;
       planeCtx.fillRect(bx, by, bw, bh);

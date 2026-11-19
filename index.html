@@ -175,6 +175,25 @@
     </div>
     <div class="sub">Tisch samt Patient auch per Maus in der Tischebene ziehen (quer ±30 cm, längs bis Sockel-Ende)</div>
 
+    <h2>Strahlenschutz (mobil)</h2>
+    <div class="sub" style="font-size:11px">Bleiwand 0,5 mm Pb (bis mittlere Tischhöhe) + Bleiglas 1,0 mm Pb-Äq bis 1,80 m;
+      Glasflügel Richtung Patientenmitte, endet 5 cm über Patient/Tisch; Normale zeigt auf das Isozentrum.</div>
+    <div class="row">
+      <label for="shieldX">Wand quer (x)</label>
+      <input id="shieldX" type="range" min="-150" max="150" step="0.5" value="-39.5" />
+      <span class="val" id="shieldXVal">-39,5 cm</span>
+    </div>
+    <div class="row">
+      <label for="shieldZ">Wand längs (z)</label>
+      <input id="shieldZ" type="range" min="-100" max="100" step="1" value="-35" />
+      <span class="val" id="shieldZVal">-35 cm</span>
+    </div>
+    <div class="row">
+      <label for="shieldRot">Drehung (zur Strahlmitte)</label>
+      <input id="shieldRot" type="range" min="-90" max="90" step="1" value="0" />
+      <span class="val" id="shieldRotVal">0&deg;</span>
+    </div>
+
     <h2>Schichten (schematisch)</h2>
     <div class="row">
       <label for="showOrgans">Organe</label>
@@ -225,12 +244,12 @@
     </div>
     <div class="row">
       <label for="planeOffX">Verschiebung sagittal (X)</label>
-      <input id="planeOffX" type="range" min="-60" max="60" step="1" value="0" />
+      <input id="planeOffX" type="range" min="-120" max="120" step="1" value="0" />
       <span class="val" id="planeOffXVal">0 cm</span>
     </div>
     <div class="row">
       <label for="planeOffY">Verschiebung frontal (Y)</label>
-      <input id="planeOffY" type="range" min="-60" max="60" step="1" value="0" />
+      <input id="planeOffY" type="range" min="-120" max="120" step="1" value="0" />
       <span class="val" id="planeOffYVal">0 cm</span>
     </div>
     <div class="row">
@@ -334,7 +353,7 @@
     <canvas id="skinmap" width="216" height="170"></canvas>
     <div id="colorbar"></div>
     <div class="legend"><span>0 Gy</span><span>2 Gy</span><span>5 Gy</span></div>
-    <div class="legend" style="margin-top:2px"><span style="color:#4ade80">■</span><span style="color:#fae526">■</span><span style="color:#f24a1a">■</span><span style="color:#991ae5">■</span><span style="color:#140026">■</span><span style="font-size:9px">Ebene/Wolke: Grün→Gelb→Rot→Violett→Schwarz</span></div>
+    <div class="legend" style="margin-top:2px"><span style="color:#f5f8fc">■</span><span style="color:#4ade80">■</span><span style="color:#fae526">■</span><span style="color:#f24a1a">■</span><span style="color:#991ae5">■</span><span style="color:#140026">■</span><span style="font-size:9px">Ebene: Weiß=0 → Grün → Gelb → Rot → Violett → Schwarz</span></div>
   </div>
 
   <div id="hint">Linke Maustaste: drehen · Rechtsklick: verschieben · Mausrad: zoom</div>

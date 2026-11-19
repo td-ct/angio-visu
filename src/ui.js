@@ -32,7 +32,10 @@ export const state = {
   tableZ: 0,
   showOrgans: true,
   showBone: true,
-  showBrain: true
+  showBrain: true,
+  shieldX: -39.5,
+  shieldZ: -35,
+  shieldRot: 0
 };
 
 const $ = id => document.getElementById(id);
@@ -69,6 +72,9 @@ export function initUI(actions) {
   bind('cath', 'cath', v => Number(v) / 100, '%');
   bind('tableZ', 'tableZ', Number, ' cm');
   bind('tableX', 'tableX', Number, ' cm');
+  bind('shieldX', 'shieldX', Number, ' cm');
+  bind('shieldZ', 'shieldZ', Number, ' cm');
+  bind('shieldRot', 'shieldRot', Number, '\u00b0');
 
   for (const [id, key] of [['showOrgans', 'showOrgans'], ['showBone', 'showBone'], ['showBrain', 'showBrain']]) {
     $(id).addEventListener('change', e => {
@@ -106,7 +112,6 @@ export function initUI(actions) {
     state.fieldQuantity = q;
     qDose.classList.toggle('active', q === 'dose');
     qRate.classList.toggle('active', q === 'rate');
-    $('scaleUnit').textContent = q === 'rate' ? 'mSv/h' : 'µSv';
     actions.onChange();
   };
   qDose.addEventListener('click', () => setQuantity('dose'));

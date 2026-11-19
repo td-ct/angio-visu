@@ -1,4 +1,4 @@
-import { colormapNamed, logMap } from './dose.js';
+import { planeColormap, logMap } from './dose.js';
 
 const MAT_COLORS = {
   'Tischplatte': '#475569',
@@ -69,12 +69,8 @@ export function openPlaneSnapshot(opts) {
       const u = val * unitFactor;
       const t = logScale ? logMap(u - scaleMin, range) : Math.max(0, Math.min(1, (u - scaleMin) / range));
       const o = ((m - 1 - b) * m + a) * 4;
-      if (u <= scaleMin + 0.5) {
-        img.data[o] = 250; img.data[o + 1] = 251; img.data[o + 2] = 254;
-      } else {
-        colormapNamed(cmap, t, c);
-        img.data[o] = c[0] * 255; img.data[o + 1] = c[1] * 255; img.data[o + 2] = c[2] * 255;
-      }
+      planeColormap(cmap, t, c);
+      img.data[o] = c[0] * 255; img.data[o + 1] = c[1] * 255; img.data[o + 2] = c[2] * 255;
       img.data[o + 3] = 255;
     }
   }
@@ -122,10 +118,10 @@ export function openPlaneSnapshot(opts) {
 
   const barX = 24, barY = H + 78, barW = W - 48, barH = 20;
   const grad = ctx.createLinearGradient(barX, 0, barX + barW, 0);
-  for (let i = 0; i <= 10; i++) {
+  for (let i = 0; i <= 20; i++) {
     const col = [0, 0, 0];
-    colormapNamed(cmap, i / 10, col);
-    grad.addColorStop(i / 10, `rgb(${(col[0] * 255) | 0},${(col[1] * 255) | 0},${(col[2] * 255) | 0})`);
+    planeColormap(cmap, i / 20, col);
+    grad.addColorStop(i / 20, `rgb(${(col[0] * 255) | 0},${(col[1] * 255) | 0},${(col[2] * 255) | 0})`);
   }
   ctx.fillStyle = grad;
   ctx.fillRect(barX, barY, barW, barH);

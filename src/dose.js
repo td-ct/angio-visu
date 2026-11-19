@@ -40,8 +40,64 @@ export function scatterFraction(kVp, fieldAtDet = 0.3) {
   return Math.min(0.8, 0.08 * Math.pow(area / 100, 0.35) * Math.pow(kVp / 80, 1.5));
 }
 
-export const MAT = { AIR: 0, WATER: 1, BONE: 2, METAL: 3, TABLE: 4 };
-const MAT_MU_SCALE = [0, 1, 3, 8, 1];
+export const MAT = { AIR: 0, WATER: 1, BONE: 2, METAL: 3, TABLE: 4, LEAD: 5 };
+const MAT_MU_SCALE = [0, 1, 3, 8, 1, 260];
+
+// Bleigleichwerte des mobilen Schutzes (Pb-Äquivalent in Metern)
+export const WALL_PB_M = 0.0005;   // untere Bleiwand: 0,5 mm Pb
+export const GLASS_PB_M = 0.001;   // Bleiglas: 1,0 mm Pb-Äq
+
+// Linearer Schwächungskoeffizient Blei (pro Meter), Ca.-Werte für 30-120 keV
+export function muPbPerM(keV) {
+  const e = Math.max(20, Math.min(150, keV));
+  return 5800 * Math.pow(60 / e, 2.8);
+}
+
+// Strahl-Box-Schnitt in Oriented Bounding Box (Drehung nur um Y-Achse, yaw)
+// box: { x, y, z (Mittelpunkt), hx, hy, hz, yaw, pb (Pb-Äq in m), thick (visuelle Dicke = 2*hz) }
+export function rayObb(o, d, box) {
+  const cy = Math.cos(box.yaw), sy = Math.sin(box.yaw);
+  const dx = o.x - box.x, dz = o.z - box.z;
+  const lx = dx * cy - dz * sy;
+  const ly = o.y - box.y;
+  const lz = dx * sy + dz * cy;
+  const ax = d.x * cy - d.z * sy;
+  const az = d.x * sy + d.z * cy;
+  const ay = d.y;
+  let t0 = -Infinity, t1 = Infinity;
+  for (const [pp, dd, hh] of [[lx, ax, box.hx], [ly, ay, box.hy], [lz, az, box.hz]]) {
+    if (Math.abs(dd) < 1e-12) {
+      if (Math.abs(pp) > hh) return null;
+      continue;
+    }
+    let ta = (hh - pp) / dd, tb = (-hh - pp) / dd;
+    if (ta > tb) { const tmp = ta; ta = tb; tb = tmp; }
+    t0 = Math.max(t0, ta); t1 = Math.min(t1, tb);
+    if (t0 > t1) return null;
+  }
+  return [t0, t1];
+}
+
+// Transmissionsfaktor through lead shielding panels for a ray src->pt
+export function leadTransmission(src, pt, shields, keV) {
+  if (!shields || !shields.length) return 1;
+  const dx = pt.x - src.x, dy = pt.y - src.y, dz = pt.z - src.z;
+  const len = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  if (len < 1e-6) return 1;
+  const d = { x: dx / len, y: dy / len, z: dz / len };
+  const muPb = muPbPerM(keV);
+  let total = 0;
+  for (const s of shields) {
+    const hit = rayObb(src, d, s);
+    if (!hit) continue;
+    const a = Math.max(0, hit[0]);
+    const b = Math.max(0, hit[1]);
+    if (b <= a) continue;
+    const thick = Math.max(1e-3, (s.hz ?? 0.01) * 2);
+    total += muPb * (s.pb ?? GLASS_PB_M) / thick * (b - a);
+  }
+  return Math.exp(-total);
+}
 
 export function fibDirs(n) {
   const dirs = [];
@@ -137,7 +193,7 @@ export function chordThrough(o, d, ellipsoids) {
   return total;
 }
 
-export function computeBeamGeometry(source, beamDir, iso, sid, ellipsoidsWorld, fieldFrac) {
+export function computeBeamGeometry(source, beamDir, iso, sid, ellipsoidsWorld, fieldFrac, shields = null) {
   const dSrcIso = source.distanceTo(iso);
   const irp = iso.clone().addScaledVector(beamDir, -0.15);
   const dSrcIrp = source.distanceTo(irp);
@@ -151,7 +207,8 @@ export function computeBeamGeometry(source, beamDir, iso, sid, ellipsoidsWorld, 
   return {
     source, beamDir, iso, sid, dSrcIso, dSrcIrp, irp,
     fieldAtDet, ssd, inBeam,
-    scatter: inBeam ? 1.5 : 1.0
+    scatter: inBeam ? 1.5 : 1.0,
+    shields
   };
 }
 
@@ -203,6 +260,29 @@ export function colormapNamed(name, t, out = [0, 0, 0]) {
 
 export function logMap(usv, scale) {
   return Math.log10(1 + Math.max(0, usv)) / Math.log10(1 + scale);
+}
+
+// ColoMap mit weißer Zone vor dem grünen Bereich: 0-10 % reines Weiß
+// (mit Abstand), 10-15 % Übergang Weiß->Farbe, danach die normale Skala.
+export const COLORMAP_WHITE_FRAC = 0.15;
+export const COLORMAP_WHITE_HOLD = 0.10;
+const WHITE_REF = [245 / 255, 248 / 255, 252 / 255];
+
+export function planeColormap(name, t, out = [0, 0, 0]) {
+  const x = Math.max(0, Math.min(1, t));
+  if (x <= COLORMAP_WHITE_HOLD) {
+    out[0] = WHITE_REF[0]; out[1] = WHITE_REF[1]; out[2] = WHITE_REF[2];
+    return out;
+  }
+  const inner = Math.max(0, (x - COLORMAP_WHITE_FRAC) / (1 - COLORMAP_WHITE_FRAC));
+  colormapNamed(name, inner, out);
+  const x0 = Math.min(1, (x - COLORMAP_WHITE_HOLD) / (COLORMAP_WHITE_FRAC - COLORMAP_WHITE_HOLD));
+  if (x < COLORMAP_WHITE_FRAC) {
+    out[0] += (WHITE_REF[0] - out[0]) * (1 - x0);
+    out[1] += (WHITE_REF[1] - out[1]) * (1 - x0);
+    out[2] += (WHITE_REF[2] - out[2]) * (1 - x0);
+  }
+  return out;
 }
 
 export function colormapCloud(t, out = [0, 0, 0]) {
@@ -310,6 +390,13 @@ export class DoseField {
               inside = dx * dx + dy * dy + dz * dz <= s.r * s.r;
             } else if (s.kind === 'box') {
               inside = Math.abs(p.x - s.c.x) <= s.hx && Math.abs(p.y - s.c.y) <= s.hy && Math.abs(p.z - s.c.z) <= s.hz;
+            } else if (s.kind === 'obb') {
+              // gedrehte Box (Drehung nur um Y): Punkt in lokales System drehen
+              const cy = Math.cos(s.yaw), sy = Math.sin(s.yaw);
+              const dx = p.x - s.c.x, dz = p.z - s.c.z;
+              const lx = dx * cy - dz * sy;
+              const lz = dx * sy + dz * cy;
+              inside = Math.abs(lx) <= s.hx && Math.abs(p.y - s.c.y) <= s.hy && Math.abs(lz) <= s.hz;
             }
             if (inside) { this.mat[id] = s.m; break; }
           }
@@ -366,6 +453,7 @@ export class DoseField {
         const z = cz + u[2] * pa + v[2] * pb;
         let val;
         if (rateMode) {
+          if (opts.on === false) { out[b * m + a] = 0; continue; }
           val = cellDoseRate(opts.params, opts.geom, opts.ell, x, y, z) + (opts.scatterLookup ? opts.scatterLookup(x, y, z) : 0);
         } else {
           val = this.samplePoint(x, y, z);
@@ -404,7 +492,9 @@ export class DoseField {
           const d = Math.sqrt(vx * vx + vy * vy + vz * vz);
           dir.x = vx / d; dir.y = vy / d; dir.z = vz / d;
           const chord = chordThrough(src, dir, ell);
-          const dose = Y * mAs * (1 / d) ** 2 * bsf * Math.exp(-mu * chord) * edge * nP;
+          const beamPt = { x: p.x, y: p.y, z: p.z };
+          const lead = geom.shields ? leadTransmission(src, beamPt, geom.shields, effectiveEnergy(kVp)) : 1;
+          const dose = Y * mAs * (1 / d) ** 2 * bsf * Math.exp(-mu * chord) * lead * edge * nP;
           const id = (k * n + j) * n + i;
           this.data[id] += dose;
           if (this.data[id] > this.max) this.max = this.data[id];
@@ -629,6 +719,7 @@ export class DoseField {
         const z = c.z + A.n[2] * offset + A.u[2] * pa + A.v[2] * pb;
         let val;
         if (rateMode) {
+          if (opts.on === false) { out[b * m + a] = 0; if (0 > max) max = 0; continue; }
           val = cellDoseRate(params, geom, ell, x, y, z) + (opts.scatterLookup ? opts.scatterLookup(x, y, z) : 0);
         } else {
           const iu = Math.max(0, Math.min(n - 1.001, (pa + h) / cell - 0.5));
@@ -673,7 +764,8 @@ export function cellDoseRate(params, geom, ell, x, y, z) {
   const edge = r > R * 0.85 ? (R - r) / (R * 0.15) : 1;
   const d = Math.sqrt(vx * vx + vy * vy + vz * vz);
   const chord = chordThrough(src, { x: vx / d, y: vy / d, z: vz / d }, ell);
-  return Y * mAs * (1 / d) ** 2 * bsf * Math.exp(-mu * chord) * edge * fps;
+  const lead = geom.shields ? leadTransmission(src, { x, y, z }, geom.shields, effectiveEnergy(kVp)) : 1;
+  return Y * mAs * (1 / d) ** 2 * bsf * Math.exp(-mu * chord) * lead * edge * fps;
 }
 
 export class DoseSim {
@@ -701,7 +793,8 @@ export class DoseSim {
     const bsf = backscatterFactor(kVp, fieldAtDet);
     const mAs = mA * (pwMs / 1000) * (cine ? 4 : 1);
     const nPulses = fps * dt;
-    const kaIrp_pulse = Y * mAs * (1 / geom.dSrcIrp) ** 2 * geom.scatter;
+    const leadIrp = geom.shields ? leadTransmission(geom.source, geom.irp, geom.shields, effectiveEnergy(kVp)) : 1;
+    const kaIrp_pulse = Y * mAs * (1 / geom.dSrcIrp) ** 2 * geom.scatter * leadIrp;
     const scatIrp = scatterLookup ? scatterLookup(geom.irp.x, geom.irp.y, geom.irp.z) / fps : 0;
     this.kaR_mGy += (kaIrp_pulse + scatIrp) * nPulses;
     this.rate_mGy_s = (kaIrp_pulse + scatIrp) * fps;
@@ -738,7 +831,8 @@ export class DoseSim {
       const facing = -(nor[i * 3] * bd.x + nor[i * 3 + 1] * bd.y + nor[i * 3 + 2] * bd.z);
       const entrance = facing >= 0.05;
       if (entrance) {
-        const ka = Y * mAs * (1 / d) ** 2 * bsf * edge * nPulses;
+        const lead = geom.shields ? leadTransmission(src, { x: px, y: py, z: pz }, geom.shields, effectiveEnergy(kVp)) : 1;
+        const ka = Y * mAs * (1 / d) ** 2 * bsf * lead * edge * nPulses;
         this.skinDoses[i] += ka;
       }
       if (scatterLookup) {
